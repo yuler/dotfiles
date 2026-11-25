@@ -143,6 +143,20 @@ def remaining_pct(used):
     return int(round(max(0.0, min(100.0, 100.0 - used_f))))
 
 
+def token_from_secret(raw: str) -> str:
+    """Accept a raw JWT or a JSON blob that contains accessToken."""
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw) or {}
+        except json.JSONDecodeError:
+            return ""
+        return (obj.get("accessToken") or obj.get("token") or "").strip()
+    return raw
+
+
 def read_access_token() -> str:
     for path in AUTH_CANDIDATES:
         if not path or not os.path.isfile(path):
@@ -162,7 +176,33 @@ def read_access_token() -> str:
                 text=True,
                 timeout=1,
             )
-            return out.stdout.strip() if out.returncode == 0 else ""
+            if out.returncode == 0:
+                token = token_from_secret(out.stdout)
+                if token:
+                    return token
+        except Exception:
+            pass
+    # Linux / freedesktop: Cursor stores credentials in the OS secret store
+    # (auth.json only has {"storedIn":"os-secret-store"}).
+    if shutil.which("secret-tool"):
+        try:
+            out = subprocess.run(
+                [
+                    "secret-tool",
+                    "lookup",
+                    "service",
+                    "cursor-credentials",
+                    "account",
+                    "cursor-user",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if out.returncode == 0:
+                token = token_from_secret(out.stdout)
+                if token:
+                    return token
         except Exception:
             pass
     return ""
