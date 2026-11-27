@@ -5,42 +5,30 @@ AGY (Antigravity CLI) Custom Statusline Renderer
 ==============================================================================
 
 Overview:
-  Renders a real-time, responsive two-sided status bar in the Antigravity CLI (agy).
-  - Left side : Brand (AGY/AGYB/AGYC/...) · Model name + Permission ([yolo]) + Mode ([plan]/[edit])
-  - Right side: Quotas (Gemini 5h & Weekly, Argon/Latest, 3P) with recharge countdowns + Context usage
+  Renders a real-time, responsive status bar in the Antigravity CLI (agy).
+  - Left side : Brand (AGY/AGYB/AGYC/...) · Model name + Git branch + [yolo] + [mode]
+  - Right side: Two model groups per Antigravity's latest quota policy:
+                  1. GEMINI MODELS (5h & Weekly)
+                  2. CLAUDE AND GPT MODELS (5h & Weekly)
+                with recharge countdowns in parentheses + Context usage (%).
 
-Usage:
-  1. Link to your AGY configuration:
-     ln -sf ~/Projects/dotfiles/agents/agy-statusline.sh ~/.gemini/antigravity-cli/statusline.sh
-
-  2. Configure ~/.gemini/antigravity-cli/settings.json:
-     {
-       "statusLine": {
-         "type": "command",
-         "command": "~/.gemini/antigravity-cli/statusline.sh",
-         "enabled": true
-       }
-     }
-
-  3. Alternatively, toggle in an active session via slash command:
-     /statusline ~/.gemini/antigravity-cli/statusline.sh
-
-Features:
-  - Weekly Quota Reset Countdown: Formats weekly recharge countdown (e.g. 3d18h / 3d).
-  - Multi-Quota Support: Tracks Gemini 5h & Weekly, Argon (Next-Gen/Latest), and 3P models.
-  - Dim/Faint Styling (\\033[2m): Renders countdowns and delimiters in subtle dim text.
-  - Responsive Width Adaptation: Automatically compresses or collapses labels and times
-    to guarantee the status line never wraps or breaks on narrow terminals.
+Responsive Layout:
+  - Wide terminals  : Single-line two-sided layout.
+  - Medium terminals: Clean 2-line layout (Identity + Ctx on line 1, Quotas on line 2).
+  - Mobile / narrow : Automatic multi-line wrapping so every element (model, branch,
+                      mode, both quota groups, and context) stays visible without
+                      mid-token wrapping or truncation of quotas/context.
 ==============================================================================
 """
 
-import sys
-import json
-import unicodedata
-import re
-import os
-import shutil
 from datetime import datetime, timezone
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
 
 
 def strip_ansi(s: str) -> str:
@@ -122,10 +110,57 @@ def get_brand_from_bin_name() -> str:
     return (matched or "agy").upper()
 
 
+def get_git_branch(data: dict) -> tuple[str, bool]:
+    """Resolve current VCS branch and dirty state from payload or workspace git repo."""
+    vcs = data.get("vcs") or {}
+    branch = str(vcs.get("branch") or "").strip()
+    dirty = vcs.get("dirty")
+
+    ws = data.get("workspace") or {}
+    work_dir = ws.get("current_dir") or ws.get("project_dir") or data.get("cwd") or ""
+
+    if not branch and work_dir and os.path.isdir(work_dir):
+        try:
+            res = subprocess.run(
+                ["git", "-C", work_dir, "rev-parse", "--abbrev-ref", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=0.25,
+            )
+            if res.returncode == 0:
+                branch = res.stdout.strip()
+                if branch == "HEAD":
+                    sha = subprocess.run(
+                        ["git", "-C", work_dir, "rev-parse", "--short", "HEAD"],
+                        capture_output=True,
+                        text=True,
+                        timeout=0.25,
+                    )
+                    if sha.returncode == 0:
+                        branch = sha.stdout.strip()
+        except Exception:
+            pass
+
+    if branch and dirty is None and work_dir and os.path.isdir(work_dir):
+        try:
+            st = subprocess.run(
+                ["git", "-C", work_dir, "status", "--porcelain", "--untracked-files=no"],
+                capture_output=True,
+                text=True,
+                timeout=0.2,
+            )
+            if st.returncode == 0:
+                dirty = bool(st.stdout.strip())
+        except Exception:
+            dirty = False
+
+    return branch, bool(dirty)
+
+
 def get_color(pct: int) -> str:
     if pct >= 50:
         return "\033[32m"  # Green
-    elif pct >= 20:
+    if pct >= 20:
         return "\033[33m"  # Yellow
     return "\033[31m"  # Red
 
@@ -162,12 +197,209 @@ def fmt_time(secs: int, mode: str = "full") -> str:
         if h > 0:
             return f"{h}h"
         return f"{m}m"
-    # full mode
     if d > 0:
         return f"{d}d{h}h" if h > 0 else f"{d}d"
     if h > 0:
         return f"{h}h{m}m" if m > 0 else f"{h}h"
     return f"{m}m"
+
+
+def is_active_fraction_bucket(bucket: object) -> bool:
+    """Return True when bucket is a non-disabled dict with remaining_fraction."""
+    return (
+        isinstance(bucket, dict)
+        and not bucket.get("disabled")
+        and bucket.get("remaining_fraction") is not None
+    )
+
+
+def format_bucket(label: str, bucket: dict, time_mode: str) -> str:
+    """Format a single fraction-based quota bucket with color and reset countdown."""
+    if not is_active_fraction_bucket(bucket):
+        return ""
+    pct = max(0, min(100, int(round(float(bucket["remaining_fraction"]) * 100))))
+    color = get_color(pct)
+    t_str = fmt_time(get_reset_secs(bucket), time_mode)
+    t_part = f" \033[2m({t_str})\033[0m" if t_str else ""
+    prefix = f"{label}: " if label else ""
+    return f"{color}{prefix}{pct}%\033[0m{t_part}"
+
+
+def format_group(
+    title: str,
+    five_hour: object,
+    weekly: object,
+    time_mode: str,
+    split_buckets: bool = False,
+) -> list[str]:
+    """Format a model group's 5h and weekly buckets into one or two segments."""
+    segs = []
+    if is_active_fraction_bucket(five_hour):
+        segs.append(format_bucket("5h", five_hour, time_mode))
+    if is_active_fraction_bucket(weekly):
+        segs.append(format_bucket("Wk", weekly, time_mode))
+    if not segs:
+        return []
+    if split_buckets and len(segs) == 2:
+        return [f"{title} {segs[0]}", segs[1]]
+    return [f"{title} {' '.join(segs)}"]
+
+
+def build_quota_parts(
+    quota: dict,
+    time_mode: str,
+    label_style: str = "full",
+    split_buckets: bool = False,
+) -> list[str]:
+    """Build formatted quota segments for GEMINI MODELS and CLAUDE AND GPT MODELS."""
+    if label_style == "full":
+        gem_title = "⚡ Gemini"
+        p3_title = "🤖 Claude/GPT"
+    elif label_style == "short":
+        gem_title = "⚡ Gem"
+        p3_title = "🤖 Cld/GPT"
+    else:
+        gem_title = "⚡ Gem"
+        p3_title = "🤖 C/G"
+
+    parts = []
+    parts.extend(
+        format_group(
+            gem_title,
+            quota.get("gemini-5h"),
+            quota.get("gemini-weekly"),
+            time_mode,
+            split_buckets=split_buckets,
+        )
+    )
+    parts.extend(
+        format_group(
+            p3_title,
+            quota.get("3p-5h"),
+            quota.get("3p-weekly"),
+            time_mode,
+            split_buckets=split_buckets,
+        )
+    )
+
+    # Positive AI credits overage balance if present
+    for key in sorted(quota):
+        if key in ("gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"):
+            continue
+        bucket = quota[key]
+        if (
+            isinstance(bucket, dict)
+            and not bucket.get("disabled")
+            and bucket.get("remaining_amount") is not None
+        ):
+            try:
+                amt = float(bucket["remaining_amount"])
+            except (TypeError, ValueError):
+                amt = 0.0
+            if amt > 0:
+                parts.append(f"\033[36m💳 Cr: {amt:g}\033[0m")
+
+    return parts
+
+
+def parse_mode_info(data: dict) -> tuple[bool, str, str, str]:
+    """Determine yolo flag and cycle/working mode badge."""
+    raw_cycle_mode = str(data.get("cycle_mode") or "").lower()
+    raw_mode = str(data.get("mode") or data.get("agent_mode") or "").lower()
+    all_mode_str = f"{raw_cycle_mode} {raw_mode}".strip()
+
+    is_yolo = check_yolo_mode_from_proc() or any(
+        k in all_mode_str
+        for k in ["solo", "yolo", "danger", "skip-perm", "bypass-review", "autonomous"]
+    )
+
+    if "plan" in all_mode_str:
+        return is_yolo, "plan", "\033[34m", "🎯"
+    if "ask-edits" in all_mode_str:
+        return is_yolo, "edit:ask", "\033[33m", "✍️"
+    if "accept-edits" in all_mode_str or "edit" in all_mode_str:
+        return is_yolo, "edit", "\033[33m", "✍️"
+    if raw_cycle_mode and raw_cycle_mode not in ["bypass-review", "accept-edits"]:
+        return is_yolo, raw_cycle_mode, "\033[2m", "⚙️"
+    return is_yolo, "", "", ""
+
+
+def build_left_tokens(
+    brand: str,
+    raw_model_name: str,
+    branch: str,
+    is_dirty: bool,
+    is_yolo: bool,
+    mode_text: str,
+    mode_color: str,
+    mode_icon: str,
+    model_mode: str,
+    show_effort: bool,
+    tags: str,
+    max_branch_len: int = 0,
+) -> list[str]:
+    """Return ordered identity/branch/mode tokens for the left side."""
+    m_name = raw_model_name
+    if model_mode == "clean":
+        m_name = m_name.replace("Gemini ", "").replace("Claude ", "")
+    if not show_effort:
+        m_name = re.sub(r"\s*\([^)]*\)", "", m_name)
+
+    tokens = [f"\033[36m{brand} · {m_name}\033[0m"]
+
+    if branch:
+        b_disp = branch
+        if max_branch_len > 3 and len(b_disp) > max_branch_len:
+            b_disp = b_disp[: max_branch_len - 1] + "…"
+        dirty_mark = "\033[33m*\033[0m" if is_dirty else ""
+        tokens.append(f"\033[94m🌿 {b_disp}\033[0m{dirty_mark}")
+
+    if tags == "compact":
+        if is_yolo:
+            tokens.append("\033[35m🚀 yolo\033[0m")
+        if mode_text:
+            tokens.append(f"{mode_color}{mode_icon} {mode_text}\033[0m")
+    else:
+        if is_yolo:
+            tokens.append("\033[35m🚀 [yolo]\033[0m")
+        if mode_text:
+            tokens.append(f"{mode_color}{mode_icon} [{mode_text}]\033[0m")
+
+    return tokens
+
+
+def format_ctx(used_pct: object, compact: bool = False) -> str:
+    """Format context window usage percentage."""
+    if used_pct is None:
+        return ""
+    try:
+        val = float(used_pct)
+    except (TypeError, ValueError):
+        return ""
+    if compact:
+        return f"\033[35m📊 {val:.0f}%\033[0m"
+    return f"\033[35m📊 Ctx: {val:.1f}%\033[0m"
+
+
+def wrap_tokens(tokens: list[str], max_width: int, sep: str = "  ") -> list[str]:
+    """Greedily pack tokens into lines so no line exceeds max_width."""
+    lines = []
+    current = ""
+    sep_w = str_width(sep)
+    for tok in tokens:
+        if not tok:
+            continue
+        if not current:
+            current = tok
+            continue
+        if str_width(current) + sep_w + str_width(tok) <= max_width:
+            current = f"{current}{sep}{tok}"
+        else:
+            lines.append(current)
+            current = tok
+    if current:
+        lines.append(current)
+    return lines
 
 
 def main():
@@ -179,7 +411,6 @@ def main():
     except Exception:
         return
 
-    # Terminal width detection
     term_width = data.get("terminal_width")
     if not term_width or term_width <= 0:
         term_width = shutil.get_terminal_size((80, 20)).columns
@@ -187,143 +418,47 @@ def main():
     model_info = data.get("model") or {}
     raw_model_name = model_info.get("display_name") or model_info.get("id") or "AGY"
 
-    # Working / Cycle Mode
-    raw_cycle_mode = str(data.get("cycle_mode") or "").lower()
-    raw_mode = str(data.get("mode") or data.get("agent_mode") or "").lower()
-    all_mode_str = f"{raw_cycle_mode} {raw_mode}".strip()
-
-    is_yolo = check_yolo_mode_from_proc() or any(
-        k in all_mode_str
-        for k in ["solo", "yolo", "danger", "skip-perm", "bypass-review", "autonomous"]
-    )
-
-    mode_text = ""
-    mode_color = ""
-    mode_icon = ""
-    if "plan" in all_mode_str:
-        mode_text = "plan"
-        mode_color = "\033[34m"
-        mode_icon = "🎯"
-    elif "ask-edits" in all_mode_str:
-        mode_text = "edit:ask"
-        mode_color = "\033[33m"
-        mode_icon = "✍️"
-    elif "accept-edits" in all_mode_str or "edit" in all_mode_str:
-        mode_text = "edit"
-        mode_color = "\033[33m"
-        mode_icon = "✍️"
-    elif raw_cycle_mode and raw_cycle_mode not in ["bypass-review", "accept-edits"]:
-        mode_text = raw_cycle_mode
-        mode_color = "\033[2m"
-        mode_icon = "⚙️"
-
     brand = get_brand_from_bin_name()
+    branch, is_dirty = get_git_branch(data)
+    is_yolo, mode_text, mode_color, mode_icon = parse_mode_info(data)
 
     quota = data.get("quota") or {}
     ctx = data.get("context_window") or {}
     used_pct = ctx.get("used_percentage")
 
-    # Progressive adaptation ladder for small / wide terminals
+    # 1. Single-line layout (wide terminals) — never drop either quota group or context
     single_line_strategies = [
-        # (time_mode, show_3p_wk, model_mode, effort, tags, sep, minimal)
-        ("full",    True,  "full",  True,  "full",    "normal",  False),
-        ("full",    False, "full",  True,  "full",    "compact", False),
-        ("full",    False, "clean", True,  "full",    "compact", False),
-        ("full",    False, "clean", False, "full",    "compact", False),
-        ("compact", False, "clean", False, "full",    "compact", False),
-        ("compact", False, "clean", False, "compact", "tight",   False),
+        # (time_mode, label_style, model_mode, effort, tags, branch_cap, sep)
+        ("full",    "full",  "full",  True,  "full",    0,  "normal"),
+        ("full",    "short", "full",  True,  "full",    24, "compact"),
+        ("full",    "short", "clean", True,  "full",    20, "compact"),
+        ("full",    "short", "clean", False, "full",    18, "compact"),
+        ("compact", "short", "clean", False, "full",    16, "compact"),
+        ("compact", "tiny",  "clean", False, "compact", 14, "tight"),
     ]
 
-    # 1. Attempt single-line display if width allows and countdowns fit
-    for time_mode, show_3p_wk, model_mode, effort, tags, sep_style, minimal in single_line_strategies:
-        # 1. Model Name
-        m_name = raw_model_name
-        if model_mode == "clean":
-            m_name = m_name.replace("Gemini ", "").replace("Claude ", "")
-        if not effort:
-            m_name = re.sub(r"\s*\([^)]*\)", "", m_name)
+    for time_mode, label_style, model_mode, effort, tags, branch_cap, sep_style in single_line_strategies:
+        l_tokens = build_left_tokens(
+            brand,
+            raw_model_name,
+            branch,
+            is_dirty,
+            is_yolo,
+            mode_text,
+            mode_color,
+            mode_icon,
+            model_mode,
+            effort,
+            tags,
+            branch_cap,
+        )
+        left = (" " if tags == "compact" else "  ").join(l_tokens)
 
-        # 2. Left side: Brand + Model + [yolo] + [mode]
-        if tags == "compact":
-            yolo_tag = "\033[35m🚀 yolo\033[0m" if is_yolo else ""
-            mode_tag = f"{mode_color}{mode_icon} {mode_text}\033[0m" if mode_text else ""
-            left_sep = " "
-        else:
-            yolo_tag = "\033[35m🚀 [yolo]\033[0m" if is_yolo else ""
-            mode_tag = f"{mode_color}{mode_icon} [{mode_text}]\033[0m" if mode_text else ""
-            left_sep = "  "
+        right_items = build_quota_parts(quota, time_mode, label_style=label_style)
+        ctx_str = format_ctx(used_pct, compact=(tags == "compact"))
+        if ctx_str:
+            right_items.append(ctx_str)
 
-        left_items = [f"\033[36m{brand} · {m_name}\033[0m"]
-        if yolo_tag:
-            left_items.append(yolo_tag)
-        if mode_tag:
-            left_items.append(mode_tag)
-        left = left_sep.join(left_items)
-
-        # 3. Quotas
-        # Gemini 5h & Weekly
-        g_parts = []
-        g_5h = quota.get("gemini-5h")
-        if g_5h and "remaining_fraction" in g_5h:
-            pct_5h = int(round(g_5h["remaining_fraction"] * 100))
-            c_5h = get_color(pct_5h)
-            t_5h = fmt_time(get_reset_secs(g_5h), time_mode)
-            t_str = f" \033[2m({t_5h})\033[0m" if t_5h else ""
-            g_parts.append(f"{c_5h}5h: {pct_5h}%\033[0m{t_str}")
-
-        g_wk = quota.get("gemini-weekly")
-        if g_wk and "remaining_fraction" in g_wk:
-            pct_wk = int(round(g_wk["remaining_fraction"] * 100))
-            c_wk = get_color(pct_wk)
-            t_wk = fmt_time(get_reset_secs(g_wk), time_mode)
-            t_str = f" \033[2m({t_wk})\033[0m" if t_wk else ""
-            g_parts.append(f"{c_wk}Wk: {pct_wk}%\033[0m{t_str}")
-
-        gemini_str = f"⚡ {' '.join(g_parts)}" if g_parts else ""
-
-        # Latest Model (Argon / WTU weekly)
-        argon_str = ""
-        if not minimal:
-            argon_q = quota.get("gemini-argon-wtu-weekly") or next(
-                (v for k, v in quota.items() if "argon" in k), None
-            )
-            if argon_q and "remaining_fraction" in argon_q:
-                pct_ar = int(round(argon_q["remaining_fraction"] * 100))
-                c_ar = get_color(pct_ar)
-                t_ar = fmt_time(get_reset_secs(argon_q), time_mode)
-                t_str = f" \033[2m({t_ar})\033[0m" if t_ar else ""
-                lbl = "Arg" if tags == "compact" else "Argon"
-                argon_str = f"{c_ar}{lbl}: {pct_ar}%\033[0m{t_str}"
-
-        # Third-party Model (3P: 5h and weekly)
-        p3_str = ""
-        if not minimal:
-            p3_5h = quota.get("3p-5h")
-            p3_wk = quota.get("3p-weekly")
-            p3_parts = []
-            if p3_5h and "remaining_fraction" in p3_5h:
-                pct_3p = int(round(p3_5h["remaining_fraction"] * 100))
-                c_3p = get_color(pct_3p)
-                t_3p = fmt_time(get_reset_secs(p3_5h), time_mode)
-                t_str = f" \033[2m({t_3p})\033[0m" if t_3p else ""
-                p3_parts.append(f"{c_3p}3P: {pct_3p}%\033[0m{t_str}")
-            if show_3p_wk and p3_wk and "remaining_fraction" in p3_wk:
-                pct_3pwk = int(round(p3_wk["remaining_fraction"] * 100))
-                c_3pwk = get_color(pct_3pwk)
-                t_3pwk = fmt_time(get_reset_secs(p3_wk), time_mode)
-                t_str = f" \033[2m({t_3pwk})\033[0m" if t_3pwk else ""
-                p3_parts.append(f"{c_3pwk}Wk: {pct_3pwk}%\033[0m{t_str}")
-            p3_str = " ".join(p3_parts)
-
-        # Context Usage
-        ctx_str = ""
-        if used_pct is not None:
-            if tags == "compact":
-                ctx_str = f"\033[35m📊 {used_pct:.0f}%\033[0m"
-            else:
-                ctx_str = f"\033[35m📊 Ctx: {used_pct:.1f}%\033[0m"
-
-        right_items = [s for s in [gemini_str, argon_str, p3_str, ctx_str] if s]
         if sep_style == "normal":
             sep = "  \033[2m|\033[0m  "
         elif sep_style == "compact":
@@ -334,122 +469,92 @@ def main():
 
         l_len = str_width(left)
         r_len = str_width(right)
-        total = l_len + 1 + r_len
-        if total <= term_width:
-            pad = max(1, term_width - l_len - r_len)
-            print(f"{left}{' ' * pad}{right}")
+        if l_len + (1 + r_len if right else 0) <= term_width:
+            pad = max(1, term_width - l_len - r_len) if right else 0
+            print(f"{left}{' ' * pad}{right}" if right else left)
             return
 
-    # 2. Multi-line display (2 lines) for narrow terminals (e.g. mobile/small windows)
-    # Line 1: Identity & Mode (Left) + Context Usage (Right)
-    line1 = ""
-    for m_clean, effort, compact_tags in [
-        (False, True, False),
-        (True, True, False),
-        (True, False, False),
-        (True, False, True),
+    # 2. Two-line layout (medium terminals) — Identity + Ctx on line 1, Quotas on line 2
+    for m_mode, effort, tags, branch_cap in [
+        ("full",  True,  "full",    24),
+        ("clean", True,  "full",    20),
+        ("clean", False, "full",    16),
+        ("clean", False, "compact", 14),
     ]:
-        m_name = raw_model_name
-        if m_clean:
-            m_name = m_name.replace("Gemini ", "").replace("Claude ", "")
-        if not effort:
-            m_name = re.sub(r"\s*\([^)]*\)", "", m_name)
-
-        if compact_tags:
-            yolo_tag = "\033[35m🚀 yolo\033[0m" if is_yolo else ""
-            mode_tag = f"{mode_color}{mode_icon} {mode_text}\033[0m" if mode_text else ""
-            l_sep = " "
-        else:
-            yolo_tag = "\033[35m🚀 [yolo]\033[0m" if is_yolo else ""
-            mode_tag = f"{mode_color}{mode_icon} [{mode_text}]\033[0m" if mode_text else ""
-            l_sep = "  "
-
-        l_items = [f"\033[36m{brand} · {m_name}\033[0m"]
-        if yolo_tag:
-            l_items.append(yolo_tag)
-        if mode_tag:
-            l_items.append(mode_tag)
-        l1_left = l_sep.join(l_items)
-
-        l1_right = ""
-        if used_pct is not None:
-            l1_right = (
-                f"\033[35m📊 {used_pct:.0f}%\033[0m"
-                if compact_tags
-                else f"\033[35m📊 Ctx: {used_pct:.1f}%\033[0m"
-            )
-
+        l_tokens = build_left_tokens(
+            brand,
+            raw_model_name,
+            branch,
+            is_dirty,
+            is_yolo,
+            mode_text,
+            mode_color,
+            mode_icon,
+            m_mode,
+            effort,
+            tags,
+            branch_cap,
+        )
+        l1_left = (" " if tags == "compact" else "  ").join(l_tokens)
+        l1_right = format_ctx(used_pct, compact=(tags == "compact"))
         l1_needed = str_width(l1_left) + (1 + str_width(l1_right) if l1_right else 0)
-        if l1_needed <= term_width:
-            pad = max(1, term_width - str_width(l1_left) - str_width(l1_right)) if l1_right else 0
-            line1 = f"{l1_left}{' ' * pad}{l1_right}" if l1_right else l1_left
+        if l1_needed > term_width:
+            continue
+
+        for time_mode, label_style, sep in [
+            ("full",    "full",  "  \033[2m|\033[0m  "),
+            ("full",    "short", "  \033[2m|\033[0m  "),
+            ("compact", "short", " \033[2m|\033[0m "),
+            ("compact", "tiny",  "  "),
+        ]:
+            q_parts = build_quota_parts(quota, time_mode, label_style=label_style)
+            line2 = sep.join(q_parts)
+            if str_width(line2) <= term_width:
+                pad = max(1, term_width - str_width(l1_left) - str_width(l1_right)) if l1_right else 0
+                line1 = f"{l1_left}{' ' * pad}{l1_right}" if l1_right else l1_left
+                print(f"{line1}\n{line2}" if line2 else line1)
+                return
+
+    # 3. Mobile / narrow multi-line wrapping — preserve all info without overflow
+    branch_cap = max(10, term_width - 22)
+    l_tokens = build_left_tokens(
+        brand,
+        raw_model_name,
+        branch,
+        is_dirty,
+        is_yolo,
+        mode_text,
+        mode_color,
+        mode_icon,
+        model_mode="clean",
+        show_effort=False,
+        tags="compact",
+        max_branch_len=branch_cap,
+    )
+    lines = wrap_tokens(l_tokens, term_width, sep=" ")
+
+    # Pick most readable quota format whose groups (or split buckets) fit term_width
+    q_parts = []
+    for time_mode, label_style, split in [
+        ("full",    "short", False),
+        ("compact", "short", False),
+        ("compact", "tiny",  False),
+        ("compact", "tiny",  True),
+    ]:
+        q_parts = build_quota_parts(
+            quota, time_mode, label_style=label_style, split_buckets=split
+        )
+        if all(str_width(p) <= term_width for p in q_parts):
             break
-    if not line1:
-        line1 = l1_left
 
-    # Line 2: Model Quotas with Recharge Countdown Timers
-    l2_strategies = [
-        # (time_mode, show_argon, show_3p, sep)
-        ("full",    True,  True,  "  "),
-        ("compact", True,  True,  "  "),
-        ("compact", True,  True,  " "),
-        ("compact", True,  False, "  "),
-        ("compact", True,  False, " "),
-        ("compact", False, False, "  "),
-        ("compact", False, False, " "),
-    ]
+    ctx_str = format_ctx(used_pct, compact=False)
+    if ctx_str and str_width(ctx_str) > term_width:
+        ctx_str = format_ctx(used_pct, compact=True)
+    if ctx_str:
+        q_parts.append(ctx_str)
 
-    line2 = ""
-    for time_mode, show_argon, show_3p, sep in l2_strategies:
-        parts = []
-        g_parts = []
-        g_5h = quota.get("gemini-5h")
-        if g_5h and "remaining_fraction" in g_5h:
-            pct_5h = int(round(g_5h["remaining_fraction"] * 100))
-            c_5h = get_color(pct_5h)
-            t_5h = fmt_time(get_reset_secs(g_5h), time_mode)
-            t_str = f" \033[2m({t_5h})\033[0m" if t_5h else ""
-            g_parts.append(f"{c_5h}5h: {pct_5h}%\033[0m{t_str}")
-
-        g_wk = quota.get("gemini-weekly")
-        if g_wk and "remaining_fraction" in g_wk:
-            pct_wk = int(round(g_wk["remaining_fraction"] * 100))
-            c_wk = get_color(pct_wk)
-            t_wk = fmt_time(get_reset_secs(g_wk), time_mode)
-            t_str = f" \033[2m({t_wk})\033[0m" if t_wk else ""
-            g_parts.append(f"{c_wk}Wk: {pct_wk}%\033[0m{t_str}")
-
-        if g_parts:
-            parts.append(f"⚡ {' '.join(g_parts)}")
-
-        if show_argon:
-            argon_q = quota.get("gemini-argon-wtu-weekly") or next(
-                (v for k, v in quota.items() if "argon" in k), None
-            )
-            if argon_q and "remaining_fraction" in argon_q:
-                pct_ar = int(round(argon_q["remaining_fraction"] * 100))
-                c_ar = get_color(pct_ar)
-                t_ar = fmt_time(get_reset_secs(argon_q), time_mode)
-                t_str = f" \033[2m({t_ar})\033[0m" if t_ar else ""
-                parts.append(f"{c_ar}Arg: {pct_ar}%\033[0m{t_str}")
-
-        if show_3p:
-            p3_5h = quota.get("3p-5h")
-            if p3_5h and "remaining_fraction" in p3_5h:
-                pct_3p = int(round(p3_5h["remaining_fraction"] * 100))
-                c_3p = get_color(pct_3p)
-                t_3p = fmt_time(get_reset_secs(p3_5h), time_mode)
-                t_str = f" \033[2m({t_3p})\033[0m" if t_3p else ""
-                parts.append(f"{c_3p}3P: {pct_3p}%\033[0m{t_str}")
-
-        candidate = sep.join(parts)
-        if str_width(candidate) <= term_width:
-            line2 = candidate
-            break
-    if not line2:
-        line2 = candidate
-
-    print(f"{line1}\n{line2}")
+    lines.extend(wrap_tokens(q_parts, term_width, sep="  "))
+    print("\n".join(lines))
 
 
 if __name__ == "__main__":
