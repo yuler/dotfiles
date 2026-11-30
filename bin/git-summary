@@ -2,7 +2,7 @@
 
 # Copy from https://github.com/tj/git-extras/blob/main/bin/git-summary
 
-cd "$(git root)" || { echo "Can't cd to top level directory";exit 1; }
+cd "$(git rev-parse --show-toplevel)" || { echo "Can't cd to top level directory";exit 1; }
 
 PROJECT_FULL_PATH=
 SUMMARY_BY_LINE=
