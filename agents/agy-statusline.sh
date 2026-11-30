@@ -334,7 +334,6 @@ def build_left_tokens(
     mode_color: str,
     mode_icon: str,
     model_mode: str,
-    show_effort: bool,
     tags: str,
     max_branch_len: int = 0,
 ) -> list[str]:
@@ -342,8 +341,6 @@ def build_left_tokens(
     m_name = raw_model_name
     if model_mode == "clean":
         m_name = m_name.replace("Gemini ", "").replace("Claude ", "")
-    if not show_effort:
-        m_name = re.sub(r"\s*\([^)]*\)", "", m_name)
 
     tokens = [f"\033[36m{brand} · {m_name}\033[0m"]
 
@@ -417,6 +414,10 @@ def main():
 
     model_info = data.get("model") or {}
     raw_model_name = model_info.get("display_name") or model_info.get("id") or "AGY"
+    effort = str(model_info.get("effort") or "").strip().lower()
+    if effort and not re.search(r"\([^)]+\)\s*$", raw_model_name):
+        effort_lbl = {"xhigh": "XHigh"}.get(effort, effort.capitalize())
+        raw_model_name = f"{raw_model_name} ({effort_lbl})"
 
     brand = get_brand_from_bin_name()
     branch, is_dirty = get_git_branch(data)
@@ -426,18 +427,17 @@ def main():
     ctx = data.get("context_window") or {}
     used_pct = ctx.get("used_percentage")
 
-    # 1. Single-line layout (wide terminals) — never drop either quota group or context
+    # 1. Single-line layout (wide terminals) — always keep effort level, quotas, and context
     single_line_strategies = [
-        # (time_mode, label_style, model_mode, effort, tags, branch_cap, sep)
-        ("full",    "full",  "full",  True,  "full",    0,  "normal"),
-        ("full",    "short", "full",  True,  "full",    24, "compact"),
-        ("full",    "short", "clean", True,  "full",    20, "compact"),
-        ("full",    "short", "clean", False, "full",    18, "compact"),
-        ("compact", "short", "clean", False, "full",    16, "compact"),
-        ("compact", "tiny",  "clean", False, "compact", 14, "tight"),
+        # (time_mode, label_style, model_mode, tags, branch_cap, sep)
+        ("full",    "full",  "full",  "full",    0,  "normal"),
+        ("full",    "short", "full",  "full",    24, "compact"),
+        ("full",    "short", "clean", "full",    20, "compact"),
+        ("compact", "short", "clean", "full",    16, "compact"),
+        ("compact", "tiny",  "clean", "compact", 14, "tight"),
     ]
 
-    for time_mode, label_style, model_mode, effort, tags, branch_cap, sep_style in single_line_strategies:
+    for time_mode, label_style, model_mode, tags, branch_cap, sep_style in single_line_strategies:
         l_tokens = build_left_tokens(
             brand,
             raw_model_name,
@@ -448,7 +448,6 @@ def main():
             mode_color,
             mode_icon,
             model_mode,
-            effort,
             tags,
             branch_cap,
         )
@@ -475,11 +474,10 @@ def main():
             return
 
     # 2. Two-line layout (medium terminals) — Identity + Ctx on line 1, Quotas on line 2
-    for m_mode, effort, tags, branch_cap in [
-        ("full",  True,  "full",    24),
-        ("clean", True,  "full",    20),
-        ("clean", False, "full",    16),
-        ("clean", False, "compact", 14),
+    for m_mode, tags, branch_cap in [
+        ("full",  "full",    24),
+        ("clean", "full",    20),
+        ("clean", "compact", 14),
     ]:
         l_tokens = build_left_tokens(
             brand,
@@ -491,7 +489,6 @@ def main():
             mode_color,
             mode_icon,
             m_mode,
-            effort,
             tags,
             branch_cap,
         )
@@ -516,7 +513,7 @@ def main():
                 return
 
     # 3. Mobile / narrow multi-line wrapping — preserve all info without overflow
-    branch_cap = max(10, term_width - 22)
+    branch_cap = max(10, term_width - 26)
     l_tokens = build_left_tokens(
         brand,
         raw_model_name,
@@ -527,7 +524,6 @@ def main():
         mode_color,
         mode_icon,
         model_mode="clean",
-        show_effort=False,
         tags="compact",
         max_branch_len=branch_cap,
     )
