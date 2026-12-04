@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -48,8 +49,53 @@ def str_width(s: str) -> int:
     return w
 
 
+def _ps_field(pid: int, field: str) -> str:
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-ww", "-o", f"{field}="],
+            capture_output=True,
+            text=True,
+            timeout=0.5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if result.returncode != 0:
+        return ""
+    return result.stdout.strip()
+
+
+def iter_ancestors_darwin():
+    """Yield (comm, argv) for each parent process up to pid 1 (macOS)."""
+    pid = os.getppid()
+    while pid > 1:
+        comm = _ps_field(pid, "comm")
+        command = _ps_field(pid, "command")
+        argv: list[str] = []
+        if command:
+            try:
+                argv = shlex.split(command)
+            except ValueError:
+                argv = [command]
+        elif comm:
+            argv = [comm]
+        yield comm, argv
+
+        ppid_s = _ps_field(pid, "ppid")
+        if not ppid_s:
+            break
+        try:
+            pid = int(ppid_s.split()[0])
+        except ValueError:
+            break
+
+
 def iter_ancestors():
     """Yield (comm, argv) for each parent process up to pid 1."""
+    if sys.platform == "darwin":
+        yield from iter_ancestors_darwin()
+        return
+
     pid = os.getppid()
     while pid > 1:
         try:
@@ -65,7 +111,7 @@ def iter_ancestors():
             yield comm, argv
             with open(f"/proc/{pid}/stat") as f:
                 pid = int(f.read().split()[3])
-        except Exception:
+        except OSError:
             break
 
 
@@ -86,6 +132,10 @@ def check_yolo_mode_from_proc() -> bool:
 
 def get_brand_from_bin_name() -> str:
     """Detect the `agy*` command name from ancestor processes and format as brand."""
+    env_brand = os.environ.get("AGY_CLI_BRAND", "").strip()
+    if env_brand:
+        return env_brand.upper()
+
     matched = None
     for comm, argv in iter_ancestors():
         candidates = []
