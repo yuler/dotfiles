@@ -47,6 +47,11 @@ if [ -d "$HOME/.grok" ]; then
   link_file "$DOTFILES_DIR/.grok/config.toml" "$HOME/.grok/config.toml"
 fi
 
+# Pi: mirror ~/.pi/agent/extensions (path-mirrored, agent-generated files stay local).
+if [ -d "$HOME/.pi" ]; then
+  link_file "$DOTFILES_DIR/.pi/agent/extensions/clear-alias.ts" "$HOME/.pi/agent/extensions/clear-alias.ts"
+fi
+
 # Gemini / Antigravity
 [ -d "$HOME/.gemini" ] && link_file "$user_md" "$HOME/.gemini/config/rules/USER.md"
 
