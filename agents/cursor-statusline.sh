@@ -87,7 +87,7 @@ def iter_parent_cmdlines():
 
 
 def check_yolo_mode_from_proc() -> bool:
-    """Check if cursor-agent was launched with --yolo / --force."""
+    """Check if cursor-agent / grok was launched with --yolo / --force / --always-approve."""
     for cmd in iter_parent_cmdlines():
         if any(
             k in cmd
@@ -97,8 +97,39 @@ def check_yolo_mode_from_proc() -> bool:
                 "--yolo",
                 "--force",
                 "--solo",
+                "--always-approve",
+                "--permission-mode bypassPermissions",
+                "--permission-mode always-approve",
             ]
         ):
+            return True
+    return False
+
+
+def check_yolo_mode_from_grok_config() -> bool:
+    """Grok Build default: [ui] yolo / permission_mode always-approve in ~/.grok/config.toml."""
+    path = os.environ.get("GROK_HOME")
+    cfg = os.path.join(path, "config.toml") if path else os.path.expanduser("~/.grok/config.toml")
+    try:
+        text = open(cfg, encoding="utf-8").read()
+    except OSError:
+        return False
+    in_ui = False
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_ui = line == "[ui]"
+            continue
+        if not in_ui or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key == "yolo" and val.lower() == "true":
+            return True
+        if key == "permission_mode" and val in ("always-approve", "bypassPermissions"):
             return True
     return False
 
@@ -303,10 +334,20 @@ def main():
     # 1. Permission State (YOLO)
     is_yolo = (
         check_yolo_mode_from_proc()
+        or check_yolo_mode_from_grok_config()
         or bool(data.get("autorun"))
         or any(
             k in all_mode_str
-            for k in ["solo", "yolo", "danger", "skip-perm", "bypass-review", "autonomous"]
+            for k in [
+                "solo",
+                "yolo",
+                "danger",
+                "skip-perm",
+                "bypass-review",
+                "autonomous",
+                "always-approve",
+                "bypasspermissions",
+            ]
         )
     )
     yolo_tag = "\033[35m🚀 [yolo]\033[0m" if is_yolo else ""

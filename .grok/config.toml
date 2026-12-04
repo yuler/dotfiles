@@ -1,0 +1,29 @@
+[cli]
+installer = "npm"
+
+[marketplace]
+default_skills_installs_purged = true
+official_marketplace_auto_installed = true
+
+[[marketplace.sources]]
+name = "xAI Official"
+git = "https://github.com/xai-org/plugin-marketplace.git"
+
+[ui]
+max_thoughts_width = 120
+fork_secondary_model = "grok-4.5"
+yolo = true
+compact_mode = false
+show_timeline = true
+show_timestamps = true
+permission_mode = "always-approve"
+
+[ui.status_line]
+type = "command"
+command = "~/.cursor/statusline.sh"
+padding = 2
+refresh_interval = 60
+
+[models]
+default = "grok-4.7[fast=false]"
+default_reasoning_effort = "medium"

@@ -38,6 +38,13 @@ fi
 if [ -d "$HOME/.cursor" ]; then
   link_file "$user_md" "$HOME/.cursorrules"
   link_file "$user_md" "$HOME/.cursor/rules/USER.md"
+  # Shared dense statusline (also used by Grok Build via grok-config.toml).
+  link_file "$DOTFILES_DIR/agents/cursor-statusline.sh" "$HOME/.cursor/statusline.sh"
+fi
+
+# Grok Build: mirror ~/.grok/config.toml. Old cursor-agent keeps cli-config.json.
+if [ -d "$HOME/.grok" ]; then
+  link_file "$DOTFILES_DIR/.grok/config.toml" "$HOME/.grok/config.toml"
 fi
 
 # Gemini / Antigravity

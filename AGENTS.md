@@ -20,6 +20,7 @@ Personal dotfiles for shell, git, editor, and desktop tooling. Config files live
 | `.vscode/`   | VS Code settings and keybindings                             |
 | `omarchy/`   | Omarchy desktop configs (hypr, herdr, menu → `~/.config`)    |
 | `agents/`    | Agent scripts and USER.md profile                            |
+| `.grok/`     | Grok Build user config → `~/.grok/` (path-mirrored)          |
 | `tests/`     | Shell script tests                                           |
 
 ## Rules
