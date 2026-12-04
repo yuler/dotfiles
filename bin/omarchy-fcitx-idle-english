@@ -18,7 +18,7 @@
 # Env:
 #   FCITX_IDLE_ENGLISH_SEC     idle seconds (default: 30)
 #   FCITX_IDLE_ENGLISH_POLL    poll seconds (default: 1)
-#   FCITX_IDLE_ENGLISH_NOTIFY  notify-send on switch (default: 1)
+#   FCITX_IDLE_ENGLISH_NOTIFY  toast on switch, not stored in history (default: 1)
 #   FCITX_IDLE_ENGLISH_DEBUG   verbose logs (default: 1)
 #
 # Omarchy: exec-once from ~/.config/hypr/autostart.conf
@@ -67,29 +67,12 @@ debug() {
   printf '[%s][debug] %s %s\n' "$LOG_TAG" "$(date '+%H:%M:%S')" "$*" >&2
 }
 
-# Omarchy archives every on-screen toast into notification history.
-# Drop our popup/history JSON so expire cannot move it there.
-drop_ime_notification_history() {
-  local base="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/notifications"
-  local i f
-  shopt -s nullglob
-  for i in $(seq 1 40); do
-    for f in "$base"/*.json "$base"/history/*.json; do
-      [[ -f $f ]] || continue
-      grep -q '"app":"Fcitx"' "$f" 2>/dev/null || continue
-      grep -q '"summary":"输入法"' "$f" 2>/dev/null || continue
-      rm -f "$f"
-    done
-    sleep 0.2
-  done
-}
-
 notify_user() {
   ((NOTIFY)) || return 0
-  # -e: freedesktop transient (popup only). Omarchy still files shown toasts
-  # into history, so drop_ime_notification_history removes the matching files.
-  notify-send -e -u low -a Fcitx "输入法" "$1" 2>/dev/null || true
-  drop_ime_notification_history >/dev/null 2>&1 &
+  # --transient sends a boolean hint Omarchy actually honors: the card shows,
+  # then expires without being written to notification history.
+  # /usr/bin: ~/omarchy/bin is earlier on PATH and its copy rejects --transient.
+  /usr/bin/omarchy-notification-send --transient --app-name Fcitx -u low "输入法" "$1" >/dev/null 2>&1 || true
 }
 
 # ---------------------------------------------------------------------------
