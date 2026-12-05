@@ -22,6 +22,7 @@ Responsive Layout:
 """
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 import re
@@ -29,7 +30,17 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import unicodedata
+
+ACTIVE_QUOTA_TTL_SEC = 30
+IDLE_QUOTA_TTL_SEC = 90
+QUOTA_BACKOFF_SEC = 60
+QUOTA_MAX_CACHE_AGE_SEC = 600
+QUOTA_LOCK_STALE_SEC = 30
+QUOTA_FETCH_TIMEOUT_SEC = 15
+ACTIVE_AGENT_STATES = frozenset({"working", "tool_use", "reviewing"})
 
 
 def strip_ansi(s: str) -> str:
@@ -227,9 +238,6 @@ def get_reset_secs(q_item: dict) -> int:
     """Extract remaining reset countdown in seconds."""
     if not q_item:
         return 0
-    secs = q_item.get("reset_in_seconds", 0)
-    if secs and secs > 0:
-        return int(secs)
     rt = q_item.get("reset_time")
     if rt:
         try:
@@ -239,7 +247,200 @@ def get_reset_secs(q_item: dict) -> int:
             return max(0, diff)
         except Exception:
             pass
+    secs = q_item.get("reset_in_seconds", 0)
+    if secs and secs > 0:
+        return int(secs)
     return 0
+
+
+def _quota_cache_paths(data: dict) -> tuple[str, str]:
+    """Return per-account (cache_path, lock_path) under XDG/HOME cache dir."""
+    cache_dir = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    home_dir = os.path.expanduser("~")
+    email = str(data.get("email") or "").strip().lower()
+    key = hashlib.sha256(f"{home_dir}|{email}".encode("utf-8")).hexdigest()[:12]
+    return (
+        os.path.join(cache_dir, f"agy-statusline-quota-{key}.json"),
+        os.path.join(cache_dir, f"agy-statusline-quota-{key}.lock"),
+    )
+
+
+def _read_quota_cache(cache_path: str) -> dict:
+    try:
+        with open(cache_path, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+            return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_json_atomic(path: str, payload: dict) -> None:
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".agy-quota-", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
+def _find_agy_bin() -> str:
+    found = shutil.which("agy")
+    if found:
+        return found
+    for _, argv in iter_ancestors():
+        if argv and os.path.basename(argv[0]) == "agy" and os.path.isfile(argv[0]):
+            return argv[0]
+    return "agy"
+
+
+def _parse_usage_buckets(raw_json: str) -> dict:
+    """Parse `agy usage --json` output into statusline quota bucket dict."""
+    doc = json.loads(raw_json)
+    groups = ((doc.get("command") or {}).get("data") or {}).get("groups") or []
+    buckets: dict[str, dict] = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        for b in group.get("buckets") or []:
+            if not isinstance(b, dict):
+                continue
+            bid = b.get("id")
+            if not bid:
+                continue
+            entry: dict = {}
+            if b.get("remaining_fraction") is not None:
+                entry["remaining_fraction"] = b["remaining_fraction"]
+            if b.get("remaining_amount") is not None:
+                entry["remaining_amount"] = b["remaining_amount"]
+            if b.get("reset_time"):
+                entry["reset_time"] = b["reset_time"]
+            if b.get("disabled") is not None:
+                entry["disabled"] = b["disabled"]
+            if entry:
+                buckets[str(bid)] = entry
+    return buckets
+
+
+def run_quota_refresh_worker(cache_path: str, lock_path: str) -> None:
+    """Background worker: run `agy usage --json` and atomically update cache."""
+    now = time.time()
+    try:
+        agy_bin = _find_agy_bin()
+        res = subprocess.run(
+            [agy_bin, "usage", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=QUOTA_FETCH_TIMEOUT_SEC,
+            check=False,
+        )
+        buckets = _parse_usage_buckets(res.stdout) if res.returncode == 0 else {}
+        if buckets:
+            _write_json_atomic(
+                cache_path,
+                {"fetched_at": time.time(), "failed_at": 0, "quota": buckets},
+            )
+        else:
+            prev = _read_quota_cache(cache_path)
+            prev["failed_at"] = now
+            _write_json_atomic(cache_path, prev)
+    except Exception:
+        prev = _read_quota_cache(cache_path)
+        prev["failed_at"] = now
+        try:
+            _write_json_atomic(cache_path, prev)
+        except Exception:
+            pass
+    finally:
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
+
+
+def _maybe_spawn_quota_refresh(cache_path: str, lock_path: str) -> None:
+    """Acquire non-blocking lock and spawn detached background quota refresh."""
+    try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        try:
+            st = os.stat(lock_path)
+            if time.time() - st.st_mtime > QUOTA_LOCK_STALE_SEC:
+                os.unlink(lock_path)
+        except OSError:
+            pass
+
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+    except OSError:
+        return
+
+    try:
+        subprocess.Popen(
+            [
+                sys.executable,
+                os.path.realpath(__file__),
+                "--refresh-quota",
+                cache_path,
+                lock_path,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except Exception:
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
+
+
+def resolve_quota(data: dict) -> dict:
+    """Merge cached `agy usage --json` quota with stdin quota and refresh async."""
+    stdin_quota = data.get("quota") or {}
+    env_ttl = os.environ.get("AGY_QUOTA_TTL", "").strip()
+    if env_ttl:
+        try:
+            parsed_ttl = float(env_ttl)
+        except ValueError:
+            parsed_ttl = None
+        if parsed_ttl is not None and parsed_ttl <= 0:
+            return stdin_quota
+        ttl = max(10.0, parsed_ttl) if parsed_ttl is not None else ACTIVE_QUOTA_TTL_SEC
+    else:
+        agent_state = str(data.get("agent_state") or "").strip().lower()
+        ttl = (
+            ACTIVE_QUOTA_TTL_SEC
+            if agent_state in ACTIVE_AGENT_STATES
+            else IDLE_QUOTA_TTL_SEC
+        )
+
+    cache_path, lock_path = _quota_cache_paths(data)
+    cache = _read_quota_cache(cache_path)
+    now = time.time()
+    fetched_at = float(cache.get("fetched_at") or 0)
+    failed_at = float(cache.get("failed_at") or 0)
+
+    if now - failed_at >= QUOTA_BACKOFF_SEC and now - fetched_at >= ttl:
+        _maybe_spawn_quota_refresh(cache_path, lock_path)
+
+    cached_quota = cache.get("quota")
+    if (
+        isinstance(cached_quota, dict)
+        and cached_quota
+        and now - fetched_at < QUOTA_MAX_CACHE_AGE_SEC
+    ):
+        merged = dict(stdin_quota)
+        merged.update(cached_quota)
+        return merged
+
+    return stdin_quota
 
 
 def fmt_time(secs: int, mode: str = "full") -> str:
@@ -481,7 +682,7 @@ def main():
     branch, is_dirty = get_git_branch(data)
     is_yolo, mode_text, mode_color, mode_icon = parse_mode_info(data)
 
-    quota = data.get("quota") or {}
+    quota = resolve_quota(data)
     ctx = data.get("context_window") or {}
     used_pct = ctx.get("used_percentage")
 
@@ -612,4 +813,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 4 and sys.argv[1] == "--refresh-quota":
+        run_quota_refresh_worker(sys.argv[2], sys.argv[3])
+    else:
+        main()
