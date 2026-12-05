@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Get repo
-repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+# Get repo (supports optional owner/repo argument)
+repo=${1:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
 
 echo "Configuring $repo..."
 
@@ -11,12 +11,13 @@ result=$(gh api -X PATCH "repos/$repo" \
   -f allow_squash_merge=true \
   -F allow_merge_commit=false \
   -F allow_rebase_merge=false \
-  --jq '[.delete_branch_on_merge, .allow_squash_merge, .allow_merge_commit, .allow_rebase_merge]')
+  --jq '[.delete_branch_on_merge, .allow_squash_merge, .allow_merge_commit, .allow_rebase_merge, .private]')
 
 delete_branch=$(echo "$result" | jq -r '.[0]')
 squash=$(echo "$result" | jq -r '.[1]')
 merge_commit=$(echo "$result" | jq -r '.[2]')
 rebase=$(echo "$result" | jq -r '.[3]')
+is_private=$(echo "$result" | jq -r '.[4]')
 
 ok=true
 
@@ -34,7 +35,17 @@ else
   ok=false
 fi
 
+if [ "$is_private" = "false" ]; then
+  if gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" \
+    -f approval_policy=all_external_contributors >/dev/null 2>&1; then
+    echo "  ✓ Fork PR workflows: require approval for all outside collaborators"
+  else
+    echo "  ✗ Failed to set fork PR approval policy"
+    ok=false
+  fi
+fi
+
 if [ "$ok" = false ]; then
   echo ""
-  echo "Some settings failed. Manually configure at: https://github.com/$repo/settings#merge-button-settings"
+  echo "Some settings failed. Manually configure at: https://github.com/$repo/settings"
 fi
