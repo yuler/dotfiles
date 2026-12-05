@@ -22,8 +22,8 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 # Bun completions
 [ -s "/Users/yule/.bun/_bun" ] && source "/Users/yule/.bun/_bun"
 
-# fnm
-eval "$(fnm env --use-on-cd)"
+# fnm (migrated to mise)
+# eval "$(fnm env --use-on-cd)"
 
 # volta
 # export VOLTA_HOME="$HOME/.volta"
