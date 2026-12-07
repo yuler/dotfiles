@@ -1,5 +1,22 @@
 #!/usr/bin/env bash
 
+# Default kiro-cli to trusted chat, but pass through real subcommands.
+# Aliasing `kiro-cli` to `chat` breaks shell integration (`kiro-cli init bash …`).
+kiro-cli() {
+  case "${1:-}" in
+    init | agent | doctor | settings | quit | login | logout | update | mcp | whoami | version | translate | issue | user | help | --help | --help-all)
+      command kiro-cli "$@"
+      ;;
+    chat)
+      shift
+      command kiro-cli chat --trust-all-tools --trust-workspace "$@"
+      ;;
+    *)
+      command kiro-cli chat --trust-all-tools --trust-workspace "$@"
+      ;;
+  esac
+}
+
 # Test function
 function t() {
   if [[ "$PWD" == "$HOME" ]]; then
