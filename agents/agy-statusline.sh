@@ -194,7 +194,15 @@ def get_git_branch(data: dict) -> tuple[str, bool]:
     if branch and dirty is None and work_dir and os.path.isdir(work_dir):
         try:
             st = subprocess.run(
-                ["git", "-C", work_dir, "status", "--porcelain", "--untracked-files=no"],
+                [
+                    "git",
+                    "--no-optional-locks",
+                    "-C",
+                    work_dir,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=no",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=0.2,
