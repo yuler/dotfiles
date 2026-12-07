@@ -8,3 +8,6 @@
 
 bin/jump-login
 bin/jump-login-fangke
+
+__pycache__/
+*.pyc
