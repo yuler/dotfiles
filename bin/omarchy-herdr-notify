@@ -3,6 +3,7 @@
 #
 # Herdr's own toasts call notify-send and cannot carry Omarchy's click command,
 # so [ui.toast] delivery is "off" and this watcher sends the toast instead.
+# The toast is transient: it shows, and it is not kept in notification history.
 # [ui.sound] is unchanged.
 #
 # Started from ~/.config/hypr/autostart.lua.
@@ -183,7 +184,7 @@ notify_pane() {
       fi
     done
   fi
-  local cmd=(omarchy notification send --app-name herdr -u normal -t "$timeout" -p)
+  local cmd=(/usr/bin/omarchy notification send --transient --app-name herdr -u normal -t "$timeout" -p)
   previous=${replace_id[$pane_id]:-}
   if [[ -n $previous ]]; then
     cmd+=(-r "$previous")
