@@ -25,5 +25,5 @@ padding = 2
 refresh_interval = 60
 
 [models]
-default = "grok-4.7[fast=false]"
+default = "default"
 default_reasoning_effort = "medium"
