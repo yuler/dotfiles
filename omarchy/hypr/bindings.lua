@@ -33,6 +33,9 @@
 o.bind("CTRL + SHIFT + X", "Typo: correct selection", "/home/yule/Projects/typo/apps/desktop/src-tauri/target/debug/typo --selection", { release = true })
 o.bind("CTRL + SHIFT + SPACE", "Typo: quick pick", "/home/yule/Projects/typo/apps/desktop/src-tauri/target/debug/typo --quick-pick", { release = true })
 
+-- Airvoice: remote voice trigger (Hyprland PATH may omit ~/.local/bin).
+o.bind("CTRL + SHIFT + A", "Airvoice trigger", "$HOME/.local/bin/airvoice trigger")
+
 -- Port Manager: SUPER+CTRL+P, same panel as clicking the bar icon.
 -- Unbind existing SUPER+CTRL+P (was: Power).
 hl.unbind("SUPER + CTRL + P")
