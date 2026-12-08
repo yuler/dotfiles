@@ -359,11 +359,16 @@ hypr_focus_monitor() {
   hyprctl dispatch "hl.dsp.focus({ monitor = \"$1\" })" >/dev/null 2>&1 || hyprctl dispatch focusmonitor "$1" >/dev/null
 }
 
+# Must open onto a visible special workspace. Omarchy's window rule parks
+# org.omarchy.screensaver on special:screensaver silent; without an explicit
+# [workspace ...] the window stays invisible, fails screensaver_in_focus, and
+# exits within a second. Match stock omarchy-launch-screensaver here.
 hypr_exec() {
   local command
   printf -v command '%q ' "$@"
 
-  hyprctl dispatch "hl.dsp.exec_cmd([[$command]])" >/dev/null 2>&1 || hyprctl dispatch exec -- bash -lc "$command" >/dev/null
+  hyprctl dispatch "hl.dsp.exec_cmd([[[workspace $workspace] $command]])" >/dev/null 2>&1 ||
+    hyprctl dispatch exec -- "[workspace $workspace]" bash -lc "$command" >/dev/null
 }
 
 SOCKET="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
@@ -383,22 +388,23 @@ wait_for_screensaver_window() {
   done
 }
 
-hypr_close_special() {
-  local special
-  special=$(hyprctl monitors -j | jq -r --arg m "$1" '.[] | select(.name == $m) | .specialWorkspace.name // ""')
-  special=${special#special:}
-  if [[ -n $special ]]; then
-    hyprctl dispatch "hl.dsp.workspace.toggle_special(\"$special\")" >/dev/null 2>&1 || hyprctl dispatch togglespecialworkspace "$special" >/dev/null
-  fi
-}
-
-for m in $(hyprctl monitors -j | jq -r '.[] | .name'); do
+while read -r m special; do
   hypr_focus_monitor "$m"
-  hypr_close_special "$m"
+  # Share a special workspace that is already showing, like the scratchpad, so it is still open afterwards.
+  workspace=${special:-special:screensaver-$m}
 
-  hypr_exec foot -F --app-id=org.omarchy.screensaver --config="$HOME/.config/foot/screensaver.ini" -e "$SCRIPT_PATH" --render
+  hypr_exec foot --app-id=org.omarchy.screensaver --config="$HOME/.config/foot/screensaver.ini" -e "$SCRIPT_PATH" --render
 
   wait_for_screensaver_window
-done
+done < <(hyprctl monitors -j | jq -r '.[] | "\(.name) \(.specialWorkspace.name)"')
 
 hypr_focus_monitor "$focused"
+
+# Emptying a special workspace focuses its monitor, so the last screensaver to close would take focus
+# with it. Hand focus back to the monitor that had it once they are all gone.
+(
+  while hyprctl clients -j | SCREENSAVER=org.omarchy.screensaver jq -e 'any(.[]; .mapped and .class == env.SCREENSAVER)' >/dev/null; do
+    IFS= read -r -u "$events" line || exit
+  done
+  hypr_focus_monitor "$focused"
+) >/dev/null 2>&1 &
