@@ -28,10 +28,11 @@
 -- o.bind("SUPER + H", nil, "voxtype record toggle")
 -- o.bind("SUPER + PERIOD", nil, { omarchy = "walker -m symbols" })
 
--- Typo: bind on release so Ctrl/Shift are up before typo sends Ctrl+C.
--- (Migrated from Omarchy 3 bindings.conf; dev build path.)
-o.bind("CTRL + SHIFT + X", "Typo: correct selection", "/home/yule/Projects/typo/apps/desktop/src-tauri/target/debug/typo --selection", { release = true })
-o.bind("CTRL + SHIFT + SPACE", "Typo: quick pick", "/home/yule/Projects/typo/apps/desktop/src-tauri/target/debug/typo --quick-pick", { release = true })
+-- Typo: use plugin IPC (bar widget must be on the bar). Bind on release so
+-- Ctrl/Shift are up before selection capture sends Ctrl+C.
+-- Direct CLI alternative: "$HOME/.local/bin/typo refine -s -p" (no `quickpick` CLI).
+o.bind("CTRL + SHIFT + X", "Typo: refine selection", "omarchy-shell -q typo refine", { release = true })
+o.bind("CTRL + SHIFT + SLASH", "Typo: quick pick", "omarchy-shell -q typo quickpick", { release = true })
 
 -- Airvoice: remote voice trigger (Hyprland PATH may omit ~/.local/bin).
 o.bind("CTRL + SHIFT + A", "Airvoice trigger", "$HOME/.local/bin/airvoice trigger")
