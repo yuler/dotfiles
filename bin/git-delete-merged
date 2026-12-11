@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Delete local branches already merged into main/master (merge, fast-forward or squash).
+# Usage: git delete-merged [-n] [-f]
+#   -n  dry run, only list
+#   -f  delete without confirmation
+set -euo pipefail
+
+dry_run=0
+force=0
+while getopts "nfh" opt; do
+  case "$opt" in
+    n) dry_run=1 ;;
+    f) force=1 ;;
+    *)
+      echo "Usage: git delete-merged [-n] [-f]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+git rev-parse --git-dir >/dev/null
+
+# Base: main, then master. Prefer origin/<base> (fresher after GitHub squash merges).
+base_name=""
+base_ref=""
+for name in main master; do
+  if git rev-parse --verify -q "refs/remotes/origin/$name" >/dev/null; then
+    base_name=$name base_ref="origin/$name"
+    break
+  elif git rev-parse --verify -q "refs/heads/$name" >/dev/null; then
+    base_name=$name base_ref=$name
+    break
+  fi
+done
+if [[ -z "$base_ref" ]]; then
+  echo "error: neither main nor master found" >&2
+  exit 1
+fi
+
+current=$(git symbolic-ref -q --short HEAD || true)
+
+# Branches checked out in any worktree cannot be deleted.
+checked_out=$(git worktree list --porcelain | sed -n 's|^branch refs/heads/||p')
+
+is_merged() {
+  local branch=$1 merge_base tree commit
+  # Merge commit or fast-forward.
+  if git merge-base --is-ancestor "$branch" "$base_ref"; then
+    return 0
+  fi
+  # Squash: a synthetic commit with the branch's tree on top of the merge-base
+  # has an equivalent patch already in base.
+  merge_base=$(git merge-base "$base_ref" "$branch") || return 1
+  tree=$(git rev-parse "$branch^{tree}")
+  commit=$(git commit-tree "$tree" -p "$merge_base" -m _)
+  [[ $(git cherry "$base_ref" "$commit") == -* ]]
+}
+
+to_delete=()
+while IFS= read -r branch; do
+  [[ "$branch" == "$base_name" || "$branch" == "$current" || "$branch" == develop ]] && continue
+  grep -qxF -- "$branch" <<<"$checked_out" && continue
+  is_merged "$branch" && to_delete+=("$branch")
+done < <(git for-each-ref --format='%(refname:short)' refs/heads)
+
+if [[ ${#to_delete[@]} -eq 0 ]]; then
+  echo "No merged branches to delete (base: $base_ref)."
+  exit 0
+fi
+
+echo "Merged into $base_ref:"
+printf '  %s\n' "${to_delete[@]}"
+
+[[ $dry_run -eq 1 ]] && exit 0
+
+if [[ $force -eq 0 ]]; then
+  read -r -p "Delete ${#to_delete[@]} branch(es)? [y/N] " answer
+  [[ "$answer" == [yY] ]] || exit 0
+fi
+
+git branch -D "${to_delete[@]}"
