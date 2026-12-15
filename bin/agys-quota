@@ -285,9 +285,17 @@ lookup_identity() {
     fi
   fi
 
-  local cache_file="${XDG_CACHE_HOME:-$HOME/.cache}/agy-identity-${lower}.json"
+  local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+  local cache_file="${cache_dir}/agy-identity-${lower}.json"
   if [ -f "$cache_file" ]; then
     jq -r '.email // empty' "$cache_file" 2>/dev/null || true
+    return
+  fi
+
+  # macOS: statusline may have written under shadow HOME before XDG_CACHE_HOME fix
+  local shadow_file="${HOME}/.local/${lower}-home/.cache/agy-identity-${lower}.json"
+  if [ -f "$shadow_file" ]; then
+    jq -r '.email // empty' "$shadow_file" 2>/dev/null || true
   fi
 }
 

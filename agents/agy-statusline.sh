@@ -244,12 +244,40 @@ def get_brand_color(brand: str) -> str:
     return fallback[idx]
 
 
+def _real_home_dir() -> str:
+    """Return the real user HOME, even when agyb/agyc shadow HOME is active."""
+    real = os.environ.get("AGY_REAL_HOME", "").strip()
+    if real:
+        return real
+    home = os.path.expanduser("~")
+    # macOS wrappers use ~/.local/agy[a-z]-home as shadow HOME
+    trimmed = home.rstrip("/")
+    base = os.path.basename(trimmed)
+    parent = os.path.dirname(trimmed)
+    if (
+        len(base) >= 8
+        and base.startswith("agy")
+        and base.endswith("-home")
+        and os.path.basename(parent) == ".local"
+    ):
+        return os.path.dirname(parent)
+    return home
+
+
+def _user_cache_dir() -> str:
+    """Cache dir shared with tools outside shadow HOME (e.g. agys-quota)."""
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        return xdg
+    return os.path.join(_real_home_dir(), ".cache")
+
+
 def save_brand_identity(brand: str, data: dict) -> None:
     """Cache brand -> email mapping per account for agys-quota (writes only on change)."""
     email = str(data.get("email") or "").strip()
     if not email:
         return
-    cache_dir = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    cache_dir = _user_cache_dir()
     path = os.path.join(cache_dir, f"agy-identity-{brand.lower()}.json")
     prev = _read_quota_cache(path)
     if prev.get("email") == email:
@@ -292,8 +320,9 @@ def get_reset_secs(q_item: dict) -> int:
 
 def _quota_cache_paths(data: dict) -> tuple[str, str]:
     """Return per-account (cache_path, lock_path) under XDG/HOME cache dir."""
-    cache_dir = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    home_dir = os.path.expanduser("~")
+    cache_dir = _user_cache_dir()
+    # Prefer real home in the key so shadow HOME remaps do not splinter caches.
+    home_dir = _real_home_dir()
     email = str(data.get("email") or "").strip().lower()
     key = hashlib.sha256(f"{home_dir}|{email}".encode("utf-8")).hexdigest()[:12]
     return (
