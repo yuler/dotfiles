@@ -227,7 +227,7 @@ def get_git_branch(data: dict) -> tuple[str, bool]:
 
 
 def get_brand_color(brand: str) -> str:
-    """Return a consistent ANSI color per account brand (synced with agys-quota.sh)."""
+    """Return a consistent ANSI color per account brand (synced with agys-quota)."""
     palette = {
         "AGY": "\033[1;36m",   # Bold Cyan
         "AGYB": "\033[1;95m",  # Bold Bright Magenta
@@ -245,7 +245,7 @@ def get_brand_color(brand: str) -> str:
 
 
 def save_brand_identity(brand: str, data: dict) -> None:
-    """Cache brand -> email mapping per account for agys-quota.sh (writes only on change)."""
+    """Cache brand -> email mapping per account for agys-quota (writes only on change)."""
     email = str(data.get("email") or "").strip()
     if not email:
         return

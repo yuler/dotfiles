@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# agys-quota.sh — Cross-platform (Linux & macOS / Bash 3.2+) multi-account
+# agys-quota — Cross-platform (Linux & macOS / Bash 3.2+) multi-account
 # Antigravity CLI (agy / agyb / agyc / ...) quota dashboard.
 # ==============================================================================
 set -euo pipefail
