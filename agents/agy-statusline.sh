@@ -226,6 +226,43 @@ def get_git_branch(data: dict) -> tuple[str, bool]:
     return branch, bool(dirty)
 
 
+def get_brand_color(brand: str) -> str:
+    """Return a consistent ANSI color per account brand (synced with agys-quota.sh)."""
+    palette = {
+        "AGY": "\033[1;36m",   # Bold Cyan
+        "AGYB": "\033[1;95m",  # Bold Bright Magenta
+        "AGYC": "\033[1;93m",  # Bold Bright Yellow
+        "AGYD": "\033[1;92m",  # Bold Bright Green
+        "AGYE": "\033[1;94m",  # Bold Bright Blue
+        "AGYF": "\033[1;91m",  # Bold Bright Red
+    }
+    key = brand.upper()
+    if key in palette:
+        return palette[key]
+    fallback = ("\033[1;36m", "\033[1;95m", "\033[1;93m", "\033[1;92m", "\033[1;94m", "\033[1;91m")
+    idx = sum(ord(c) for c in key) % len(fallback)
+    return fallback[idx]
+
+
+def save_brand_identity(brand: str, data: dict) -> None:
+    """Cache brand -> email mapping per account for agys-quota.sh (writes only on change)."""
+    email = str(data.get("email") or "").strip()
+    if not email:
+        return
+    cache_dir = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    path = os.path.join(cache_dir, f"agy-identity-{brand.lower()}.json")
+    prev = _read_quota_cache(path)
+    if prev.get("email") == email:
+        return
+    try:
+        _write_json_atomic(
+            path,
+            {"brand": brand.lower(), "email": email, "updated_at": time.time()},
+        )
+    except Exception:
+        pass
+
+
 def get_color(pct: int) -> str:
     if pct >= 50:
         return "\033[32m"  # Green
@@ -601,7 +638,8 @@ def build_left_tokens(
     if model_mode == "clean":
         m_name = m_name.replace("Gemini ", "").replace("Claude ", "")
 
-    tokens = [f"\033[36m{brand} · {m_name}\033[0m"]
+    brand_color = get_brand_color(brand)
+    tokens = [f"{brand_color}{brand} · {m_name}\033[0m"]
 
     if branch:
         b_disp = branch
@@ -679,6 +717,7 @@ def main():
         raw_model_name = f"{raw_model_name} ({effort_lbl})"
 
     brand = get_brand_from_bin_name()
+    save_brand_identity(brand, data)
     branch, is_dirty = get_git_branch(data)
     is_yolo, mode_text, mode_color, mode_icon = parse_mode_info(data)
 
