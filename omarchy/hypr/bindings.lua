@@ -33,6 +33,7 @@
 -- Direct CLI alternative: "$HOME/.local/bin/typo refine -s -p" (no `quickpick` CLI).
 o.bind("CTRL + SHIFT + X", "Typo: refine selection", "omarchy-shell -q typo refine", { release = true })
 o.bind("CTRL + SHIFT + SLASH", "Typo: quick pick", "omarchy-shell -q typo quickpick", { release = true })
+o.bind("SUPER + CTRL + SHIFT + T", "Typo: history", "omarchy-shell -q typo history")
 
 -- Airvoice: remote voice trigger (Hyprland PATH may omit ~/.local/bin).
 o.bind("CTRL + SHIFT + A", "Airvoice trigger", "$HOME/.local/bin/airvoice trigger")
