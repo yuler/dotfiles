@@ -82,3 +82,7 @@ eval "$(mise activate zsh)"
 if [[ -n ${LC_MOBILE_CONNECT:-} && -z ${TMUX:-} ]]; then
   mobile-ssh-startup
 fi
+
+# >>> rex-agent-restore >>>
+[[ -r '/opt/homebrew/share/rex-agent-restore/rex-agent-restore.zsh' ]] && source '/opt/homebrew/share/rex-agent-restore/rex-agent-restore.zsh'
+# <<< rex-agent-restore <<<
