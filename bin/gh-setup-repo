@@ -45,6 +45,13 @@ if [ "$is_private" = "false" ]; then
   fi
 fi
 
+if gh api -X PUT "repos/$repo/collaborators/cozilla41" >/dev/null 2>&1; then
+  echo "  ✓ Invited cozilla41 as collaborator"
+else
+  echo "  ✗ Failed to invite cozilla41 as collaborator"
+  ok=false
+fi
+
 if [ "$ok" = false ]; then
   echo ""
   echo "Some settings failed. Manually configure at: https://github.com/$repo/settings"
