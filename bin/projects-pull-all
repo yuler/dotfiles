@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+#
+# projects-pull-all: make sure every repo in ~/Projects is on main/master, then pull all.
+#
+#   1. Scan PROJECTS_DIR (one level) and show a status table.
+#   2. Pick the clean repos on the wrong branch to switch back to main/master.
+#   3. git pull --ff-only on every clean repo on main/master (parallel).
+
+set -u
+
+PROJECTS_DIR="$HOME/Projects"
+BLACKLIST=(
+  beep-old
+  beep-worktrees
+  leak-mkfast-template
+  leak-mkfast-template-1
+  leak-mkfast-template-2
+)
+JOBS=8
+PULL_TIMEOUT=60
+
+if ! command -v gum >/dev/null 2>&1; then
+  echo "gum is required: https://github.com/charmbracelet/gum" >&2
+  exit 1
+fi
+
+is_blacklisted() {
+  local n
+  for n in "${BLACKLIST[@]}"; do
+    [ "$n" = "$1" ] && return 0
+  done
+  return 1
+}
+
+current_branch() {
+  git -C "$1" symbolic-ref --short -q HEAD || echo "(detached)"
+}
+
+is_dirty() {
+  [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]
+}
+
+# Print main or master if it exists locally or on origin.
+target_branch() {
+  local b
+  for b in main master; do
+    if git -C "$1" show-ref --verify --quiet "refs/heads/$b" ||
+      git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$b"; then
+      echo "$b"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Pull one repo and print "name<TAB>result". Runs inside xargs, so it is exported.
+pull_one() {
+  local dir="$1" name out rc before
+  name=$(basename "$dir")
+  export GIT_TERMINAL_PROMPT=0
+  if ! git -C "$dir" remote get-url origin >/dev/null 2>&1; then
+    printf '%s\t%s\n' "$name" "no-remote"
+    return
+  fi
+  if ! git -C "$dir" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+    printf '%s\t%s\n' "$name" "no-upstream"
+    return
+  fi
+  before=$(git -C "$dir" rev-parse HEAD)
+  out=$(timeout "$PULL_TIMEOUT" git -C "$dir" pull --ff-only 2>&1)
+  rc=$?
+  if [ $rc -eq 0 ]; then
+    case "$out" in
+    *"Already up to date"*) printf '%s\t%s\n' "$name" "up-to-date" ;;
+    *) printf '%s\t%s\n' "$name" "pulled (+$(git -C "$dir" rev-list --count "$before..HEAD") commits)" ;;
+    esac
+  elif printf '%s' "$out" | grep -qiE "not possible to fast-forward|diverg"; then
+    printf '%s\t%s\n' "$name" "diverged"
+  else
+    printf '%s\t%s\n' "$name" "failed: $(printf '%s' "$out" | tail -n 1 | tr -d '\t,')"
+  fi
+}
+export -f pull_one
+export PULL_TIMEOUT
+
+# ---- output helpers --------------------------------------------------------
+
+if [ -t 1 ]; then
+  RED=$'\e[31m' YELLOW=$'\e[33m' GREEN=$'\e[32m' GRAY=$'\e[90m' CYAN=$'\e[36m' RESET=$'\e[0m'
+else
+  RED='' YELLOW='' GREEN='' GRAY='' CYAN='' RESET=''
+fi
+
+status_color() {
+  case "$1" in
+  dirty | no-main-master | failed* | diverged) printf '%s' "$RED" ;;
+  wrong-branch | no-upstream | no-remote | skipped-dirty) printf '%s' "$YELLOW" ;;
+  blacklisted | not-repo) printf '%s' "$GRAY" ;;
+  ok | pulled* | up-to-date) printf '%s' "$GREEN" ;;
+  esac
+}
+
+# print_table <title> <header (tab separated)> <rows...>
+# Rows are tab separated. The last column is colored by status; with 3 columns the middle one is a branch (cyan).
+print_table() {
+  local title="$1" header="$2"
+  shift 2
+  [ $# -eq 0 ] && return
+  local -a widths=() cols
+  local row i n
+  while IFS= read -r row; do
+    IFS=$'\t' read -r -a cols <<<"$row"
+    for i in "${!cols[@]}"; do
+      n=${#cols[$i]}
+      [ "$n" -gt "${widths[$i]:-0}" ] && widths[$i]=$n
+    done
+  done < <(printf '%s\n' "$header" "$@")
+
+  echo
+  gum style --bold "$title ($#)"
+  IFS=$'\t' read -r -a cols <<<"$header"
+  for i in "${!cols[@]}"; do
+    printf '%s%-*s%s  ' "$GRAY" "${widths[$i]}" "${cols[$i]}" "$RESET"
+  done
+  echo
+  local last color
+  for row in "$@"; do
+    IFS=$'\t' read -r -a cols <<<"$row"
+    last=$((${#cols[@]} - 1))
+    for i in "${!cols[@]}"; do
+      color=''
+      if [ "$i" -eq "$last" ]; then
+        color=$(status_color "${cols[$i]}")
+      elif [ "${#cols[@]}" -eq 3 ] && [ "$i" -eq 1 ]; then
+        color=$CYAN
+      fi
+      printf '%s%-*s%s  ' "$color" "${widths[$i]}" "${cols[$i]}" "${color:+$RESET}"
+    done
+    echo
+  done
+}
+
+# ---- 1. scan ---------------------------------------------------------------
+
+attention=()
+skipped=()
+ok_count=0
+fixable=() # "name branch" of clean repos on the wrong branch
+
+for dir in "$PROJECTS_DIR"/*/; do
+  dir=${dir%/}
+  name=$(basename "$dir")
+
+  if is_blacklisted "$name"; then
+    skipped+=("$name"$'\t'"-"$'\t'"blacklisted")
+    continue
+  fi
+  if [ ! -e "$dir/.git" ]; then
+    skipped+=("$name"$'\t'"-"$'\t'"not-repo")
+    continue
+  fi
+
+  branch=$(current_branch "$dir")
+  if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+    ok_count=$((ok_count + 1))
+  elif is_dirty "$dir"; then
+    attention+=("$name"$'\t'"$branch"$'\t'"dirty")
+  elif ! target_branch "$dir" >/dev/null; then
+    attention+=("$name"$'\t'"$branch"$'\t'"no-main-master")
+  else
+    attention+=("$name"$'\t'"$branch"$'\t'"wrong-branch")
+    fixable+=("$name $branch")
+  fi
+done
+
+header=$'repo\tbranch\tstatus'
+mapfile -t attention < <(printf '%s\n' "${attention[@]}" | sed '/^$/d' | sort -t$'\t' -k3,3 -k1,1)
+print_table "Needs attention" "$header" "${attention[@]}"
+print_table "Skipped" "$header" "${skipped[@]}"
+echo
+printf '%s✓ %d repos on main/master%s\n' "$GREEN" "$ok_count" "$RESET"
+
+# ---- 2. switch back to main/master -----------------------------------------
+
+if [ ${#fixable[@]} -gt 0 ]; then
+  selected=$(printf '%s\n' "${fixable[@]}" |
+    gum choose --no-limit --header "Switch to main/master (x or tab: toggle, ctrl+a: all, enter: confirm)" || true)
+
+  if [ -n "$selected" ] && gum confirm "Switch $(printf '%s\n' "$selected" | wc -l | tr -d ' ') repo(s) to main/master?"; then
+    while read -r name _; do
+      dir="$PROJECTS_DIR/$name"
+      target=$(target_branch "$dir")
+      if err=$(git -C "$dir" switch "$target" 2>&1); then
+        echo "✓ $name → $target"
+      else
+        echo "✗ $name: $(printf '%s' "$err" | tail -n 1)"
+      fi
+    done <<<"$selected"
+  fi
+else
+  echo "No repos to switch."
+fi
+
+# ---- 3. pull all clean repos on main/master --------------------------------
+
+pull_dirs=()
+pull_results=()
+for dir in "$PROJECTS_DIR"/*/; do
+  dir=${dir%/}
+  name=$(basename "$dir")
+  is_blacklisted "$name" && continue
+  [ -e "$dir/.git" ] || continue
+  branch=$(current_branch "$dir")
+  { [ "$branch" = "main" ] || [ "$branch" = "master" ]; } || continue
+  if is_dirty "$dir"; then
+    pull_results+=("$name"$'\t'"skipped-dirty")
+    continue
+  fi
+  pull_dirs+=("$dir")
+done
+
+if [ ${#pull_dirs[@]} -eq 0 ] && [ ${#pull_results[@]} -eq 0 ]; then
+  echo "Nothing to pull."
+  exit 0
+fi
+
+echo "Pulling ${#pull_dirs[@]} repo(s)..."
+results=$(printf '%s\0' "${pull_dirs[@]}" | xargs -0 -P "$JOBS" -I{} bash -c 'pull_one "$1"' _ {})
+results=$(printf '%s\n' "$results" "${pull_results[@]}" | sed '/^$/d')
+
+mapfile -t pulled < <(printf '%s\n' "$results" | awk -F'\t' '$2 ~ /^pulled/' | sort)
+uptodate=$(printf '%s\n' "$results" | awk -F'\t' '$2=="up-to-date"' | wc -l | tr -d ' ')
+mapfile -t problems < <(printf '%s\n' "$results" | awk -F'\t' '$2!="up-to-date" && $2 !~ /^pulled/' | sort -t$'\t' -k2,2 -k1,1)
+
+print_table "Pulled" $'repo\tresult' "${pulled[@]}"
+print_table "Pull problems" $'repo\tresult' "${problems[@]}"
+echo
+printf '%s✓ %d pulled, %d up-to-date%s\n' "$GREEN" "${#pulled[@]}" "$uptodate" "$RESET"
