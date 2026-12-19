@@ -53,6 +53,10 @@ if [ -d "$HOME/.pi" ]; then
 fi
 
 # Gemini / Antigravity
-[ -d "$HOME/.gemini" ] && link_file "$user_md" "$HOME/.gemini/config/rules/USER.md"
+if [ -d "$HOME/.gemini" ]; then
+  link_file "$user_md" "$HOME/.gemini/config/rules/USER.md"
+  link_file "$DOTFILES_DIR/bin/agyb" "$HOME/.local/bin/agyb"
+  link_file "$DOTFILES_DIR/bin/agyc" "$HOME/.local/bin/agyc"
+fi
 
 log_success "AI Agents configuration completed."

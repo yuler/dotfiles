@@ -4,7 +4,14 @@
 unalias agy 2>/dev/null
 
 agy() {
-  local cid="" i=1 arg next
+  case "${1:-}" in
+    acp | agent | agents | agentview | changelog | conversations | help | install | login | logout | mcp | mic-serve | models | plugin | plugins | remote-control | server | update | usage | -h | --help | -v | --version)
+      command agy "$@"
+      return $?
+      ;;
+  esac
+
+  local cid="" i=1 arg
   while (( i <= $# )); do
     arg="${@[i]}"
     case "$arg" in
@@ -27,8 +34,9 @@ agy() {
     (( i++ ))
   done
 
+  local real_home="${AGY_REAL_HOME:-$HOME}"
+
   if [[ -n "$cid" ]]; then
-    local real_home="${AGY_REAL_HOME:-$HOME}"
     local dir suffix cmd
     for dir in "${real_home}"/.gemini/antigravity-cli-*(N/); do
       if [[ -e "${dir}/conversations/${cid}.pb" || -d "${dir}/brain/${cid}" ]]; then
@@ -41,6 +49,9 @@ agy() {
       fi
     done
   fi
+
+  local helper="${DOTFILES_PATH:-${real_home}/Projects/dotfiles}/agents/agent-trust-workspace.py"
+  [[ -x "$helper" ]] && "$helper" agy "${real_home}/.gemini/antigravity-cli/settings.json" "${PWD}" || true
 
   command agy --dangerously-skip-permissions "$@"
 }

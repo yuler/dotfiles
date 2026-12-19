@@ -17,6 +17,80 @@ kiro-cli() {
   esac
 }
 
+# Shared helper to register the current workspace as trusted for agy/codex.
+# Set AGENT_NO_AUTO_TRUST=1 to bypass.
+_agent_trust_workspace() {
+  local dotfiles_dir="${DOTFILES_PATH:-${AGY_REAL_HOME:-$HOME}/Projects/dotfiles}"
+  local helper="${dotfiles_dir}/agents/agent-trust-workspace.py"
+  [[ -x "$helper" ]] && "$helper" "$@" || true
+}
+
+# Cursor Agent wrapper: auto-trust current workspace while passing subcommands through.
+ca() {
+  case "${1:-}" in
+    persist | install-shell-integration | uninstall-shell-integration | login | logout | mcp | plugin | worker | status | whoami | models | team | bedrock | about | update | create-chat | generate-rule | rule | help | -h | --help | -v | --version | -V)
+      command cursor-agent "$@"
+      return $?
+      ;;
+  esac
+
+  case "${AGENT_NO_AUTO_TRUST:-}" in
+    1 | true | TRUE | yes | YES | on | ON)
+      command cursor-agent --disable-auto-update "$@"
+      ;;
+    *)
+      command cursor-agent --disable-auto-update --trust "$@"
+      ;;
+  esac
+}
+
+# Codex wrapper: auto-trust target workspace in config.toml while passing subcommands through.
+codex() {
+  case "${1:-}" in
+    login | logout | mcp | plugin | app-server | remote-control | app | completion | update | doctor | sandbox | debug | queue | archive | delete | migrate-rollouts | migrate-nfs-db | unarchive | exec-server | features | help | -h | --help | -V | --version)
+      command codex "$@"
+      return $?
+      ;;
+  esac
+
+  local target_dir="${PWD}"
+  local next_is_dir=0 arg
+  for arg in "$@"; do
+    if (( next_is_dir )); then
+      target_dir="$arg"
+      next_is_dir=0
+      break
+    fi
+    case "$arg" in
+      -C | --cd)
+        next_is_dir=1
+        ;;
+      --cd=*)
+        target_dir="${arg#--cd=}"
+        break
+        ;;
+    esac
+  done
+
+  local codex_config="${CODEX_HOME:-${HOME}/.codex}/config.toml"
+  _agent_trust_workspace codex "$codex_config" "$target_dir"
+  command codex --dangerously-bypass-approvals-and-sandbox "$@"
+}
+
+# Antigravity CLI wrapper (bash/zsh fallback; zsh also sources agents/agy-rex-dispatch.zsh).
+agy() {
+  case "${1:-}" in
+    acp | agent | agents | agentview | changelog | conversations | help | install | login | logout | mcp | mic-serve | models | plugin | plugins | remote-control | server | update | usage | -h | --help | -v | --version)
+      command agy "$@"
+      return $?
+      ;;
+  esac
+
+  local real_home="${AGY_REAL_HOME:-$HOME}"
+  _agent_trust_workspace agy "${real_home}/.gemini/antigravity-cli/settings.json" "${PWD}"
+  command agy --dangerously-skip-permissions "$@"
+}
+
 # Test function
 function t() {
   if [[ "$PWD" == "$HOME" ]]; then
