@@ -18,4 +18,6 @@ for file in "${shell_files[@]}"; do
   link_file "$DOTFILES_DIR/$file" "$HOME/$file"
 done
 
+link_file "$DOTFILES_DIR/.config/mise/config.toml" "$HOME/.config/mise/config.toml"
+
 log_success "Shell configuration completed."
