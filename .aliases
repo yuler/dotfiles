@@ -127,11 +127,8 @@ alias headers=httpstat
 # Node.js CLI
 alias npkill='npx npkill -s size'
 
-# AI agent CI
+# AI agent CLI
 alias c='opencode'
-alias ca='cursor-agent --disable-auto-update'
-alias codex='codex --dangerously-bypass-approvals-and-sandbox'
 alias cx='codex'
-alias agy="agy --dangerously-skip-permissions"
-# Do not alias `kiro-cli` itself — shell hooks run `kiro-cli init` on startup.
-# Wrapper lives in `.functions` so real subcommands still work.
+# `ca`, `codex`, `agy`, and `kiro-cli` wrappers live in `.functions`
+# (and `agents/agy-rex-dispatch.zsh`) so subcommands pass through cleanly.

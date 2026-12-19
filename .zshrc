@@ -86,3 +86,6 @@ fi
 # >>> rex-agent-restore >>>
 [[ -r '/opt/homebrew/share/rex-agent-restore/rex-agent-restore.zsh' ]] && source '/opt/homebrew/share/rex-agent-restore/rex-agent-restore.zsh'
 # <<< rex-agent-restore <<<
+
+# Smart agy launcher (conversation dispatch + auto-trust)
+[[ -r "$DOTFILES_PATH/agents/agy-rex-dispatch.zsh" ]] && source "$DOTFILES_PATH/agents/agy-rex-dispatch.zsh"
