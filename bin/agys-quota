@@ -1114,12 +1114,14 @@ run_once() {
   fi
 
   local panel
+  # gum v2 strips ANSI when its stdout is not a TTY (charmbracelet/gum#1127).
+  # We capture `gum style` via $(...), so force color to keep the panel colored.
   if [ "$chosen_box" = "wide" ]; then
     panel=$(printf '%b\n\n%b\n\n%b\n' "$title_line" "$RENDERED_BODY" "$footer" | \
-      gum style --border rounded --border-foreground 240 --padding "0 2" --no-strip-ansi)
+      CLICOLOR_FORCE=1 gum style --border rounded --border-foreground 240 --padding "0 2" --no-strip-ansi)
   elif [ "$chosen_box" = "tight" ]; then
     panel=$(printf '%b\n\n%b\n\n%b\n' "$title_line" "$RENDERED_BODY" "$footer" | \
-      gum style --border rounded --border-foreground 240 --padding "0 1" --no-strip-ansi)
+      CLICOLOR_FORCE=1 gum style --border rounded --border-foreground 240 --padding "0 1" --no-strip-ansi)
   else
     panel=$(printf '%b\n\n%b\n\n%b\n' "$title_line" "$RENDERED_BODY" "$footer")
   fi
