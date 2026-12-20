@@ -20,6 +20,7 @@ ignorecase = false
 pager = delta # refs: https://github.com/dandavison/delta
 compression = 1
 quotepath = false
+	editor = nvim
 
 [credential "https://github.com"]
 usehttppath = true

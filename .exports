@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Make vim the default editor.
-# export EDITOR='vim'
+# Make nvim the default editor.
+export EDITOR='nvim'
+export VISUAL='nvim'
 # export n='pnpm'
 export DOCKER_HOST=unix:///var/run/docker.sock
