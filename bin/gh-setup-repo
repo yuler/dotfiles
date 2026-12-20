@@ -1,7 +1,16 @@
 #!/bin/bash
 
 # Get repo (supports optional owner/repo argument)
-repo=${1:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
+if [ -n "$1" ]; then
+  repo="$1"
+else
+  repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
+  if [ -z "$repo" ]; then
+    echo "Creating public GitHub repository..."
+    gh repo create --public --source . || exit 1
+    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) || exit 1
+  fi
+fi
 
 echo "Configuring $repo..."
 
@@ -41,6 +50,14 @@ if [ "$is_private" = "false" ]; then
     echo "  ✓ Fork PR workflows: require approval for all outside collaborators"
   else
     echo "  ✗ Failed to set fork PR approval policy"
+    ok=false
+  fi
+
+  if gh api -X PUT "repos/$repo/pages" -f build_type=workflow >/dev/null 2>&1 || \
+    gh api -X POST "repos/$repo/pages" -f build_type=workflow >/dev/null 2>&1; then
+    echo "  ✓ Enabled GitHub Pages (GitHub Actions)"
+  else
+    echo "  ✗ Failed to enable GitHub Pages"
     ok=false
   fi
 fi
