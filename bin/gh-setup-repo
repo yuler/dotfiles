@@ -1,14 +1,26 @@
 #!/bin/bash
 
+# Usage: gh-setup-repo [-p|--private] [owner/repo]
+visibility=public
+repo=""
+for arg in "$@"; do
+  case "$arg" in
+    -p|--private) visibility=private ;;
+    *) repo="$arg" ;;
+  esac
+done
+
 # Get repo (supports optional owner/repo argument)
-if [ -n "$1" ]; then
-  repo="$1"
+if [ -n "$repo" ]; then
+  [ "$visibility" = private ] && echo "Repo specified, --private ignored."
 else
   repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
   if [ -z "$repo" ]; then
-    echo "Creating public GitHub repository..."
-    gh repo create --public --source . || exit 1
+    echo "Creating $visibility GitHub repository..."
+    gh repo create "--$visibility" --source . || exit 1
     repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) || exit 1
+  elif [ "$visibility" = private ]; then
+    echo "Repo already exists, --private ignored."
   fi
 fi
 
