@@ -203,8 +203,48 @@ push_one() {
   fi
 }
 
-export -f fetch_one pull_one push_one
-export TIMEOUT
+# par_run <fn> <dirs...>: run fn on each dir, JOBS at a time.
+# Stdout goes to $RESULTS_FILE (default: discarded).
+par_run() {
+  local fn="$1"
+  shift
+  printf '%s\0' "$@" | xargs -0 -P "$JOBS" -I{} bash -c "$fn \"\$1\"" _ {} >"${RESULTS_FILE:-/dev/null}"
+}
+
+# Progress counters: how many repos are done so far.
+count_fetched() { find "$FETCH_DIR" -maxdepth 1 -type f ! -name .results | wc -l; }
+count_results() { wc -l <"$RESULTS_FILE"; }
+
+# progress <title> <total> <counter-fn> <command...>
+# Runs the command in the background with a spinner and "done/total" counter
+# (plain title line if not a tty). gum spin can't update its title, so the
+# spinner is drawn here.
+progress() {
+  local title="$1" total="$2" counter="$3" pid i=0 n
+  shift 3
+  if ! { [ -t 1 ] && [ -t 2 ]; }; then
+    echo "$title"
+    "$@"
+    return
+  fi
+  local -a frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+  "$@" &
+  pid=$!
+  printf '\e[?25l' >&2
+  trap 'kill "$pid" 2>/dev/null; printf "\e[?25h" >&2' INT TERM
+  while kill -0 "$pid" 2>/dev/null; do
+    n=$("$counter" 2>/dev/null | tr -d ' ')
+    printf '\r\e[K%s%s%s %s %s(%s/%s)%s' "$CYAN" "${frames[i % 10]}" "$RESET" "$title" "$GRAY" "${n:-0}" "$total" "$RESET" >&2
+    i=$((i + 1))
+    sleep 0.1
+  done
+  wait "$pid"
+  printf '\r\e[K\e[?25h' >&2
+  trap - INT TERM
+}
+
+export -f fetch_one pull_one push_one par_run
+export TIMEOUT JOBS
 
 # ---- scan ------------------------------------------------------------------
 
@@ -228,8 +268,7 @@ if [ ${#repo_dirs[@]} -eq 0 ]; then
   exit 0
 fi
 
-echo "Fetching ${#repo_dirs[@]} repo(s)..."
-printf '%s\0' "${repo_dirs[@]}" | xargs -0 -P "$JOBS" -I{} bash -c 'fetch_one "$1"' _ {}
+progress "Fetching repos..." "${#repo_dirs[@]}" count_fetched par_run fetch_one "${repo_dirs[@]}"
 
 attention=()
 ok_count=0
@@ -281,12 +320,10 @@ run_batch() {
   local -a dirs=("$@")
   local results problems
   echo
-  echo "${action^}ing ${#dirs[@]} repo(s)..."
-  if [ "$action" = "pull" ]; then
-    results=$(printf '%s\0' "${dirs[@]}" | xargs -0 -P "$JOBS" -I{} bash -c 'pull_one "$1"' _ {})
-  else
-    results=$(printf '%s\0' "${dirs[@]}" | xargs -0 -P "$JOBS" -I{} bash -c 'push_one "$1"' _ {})
-  fi
+  export RESULTS_FILE="$FETCH_DIR/.results"
+  : >"$RESULTS_FILE"
+  progress "${action^}ing repos..." "${#dirs[@]}" count_results par_run "${action}_one" "${dirs[@]}"
+  results=$(cat "$RESULTS_FILE")
   mapfile -t ok_rows < <(printf '%s\n' "$results" | awk -F'\t' -v a="$action" '$2 ~ "^(pulled|pushed|up-to-date)"' | sort)
   mapfile -t problems < <(printf '%s\n' "$results" | awk -F'\t' -v a="$action" '$2 !~ "^(pulled|pushed|up-to-date)"' | sed '/^$/d' | sort)
   print_table "${action^}ed" $'repo\tresult' "${ok_rows[@]}"
