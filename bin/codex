@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Prefer full access for every `codex` / `cx` launch (Herdr, exec, non-alias paths).
+# If the caller already set sandbox / approval / bypass flags, leave argv alone.
+
+set -euo pipefail
+
+resolve_real_codex() {
+  local self dir candidate
+  self="$(readlink -f "${BASH_SOURCE[0]}")"
+  local IFS=':'
+  for dir in $PATH; do
+    [[ -n "$dir" ]] || continue
+    candidate="$dir/codex"
+    [[ -x "$candidate" ]] || continue
+    if [[ "$(readlink -f "$candidate")" == "$self" ]]; then
+      continue
+    fi
+    printf '%s\n' "$candidate"
+    return 0
+  done
+  return 1
+}
+
+has_explicit_permission_flags() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --dangerously-bypass-approvals-and-sandbox | --approve-for-me | --sandbox | --sandbox=* | -s | --ask-for-approval | --ask-for-approval=* | -a)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+real_codex="$(resolve_real_codex)" || {
+  printf 'codex wrapper: real codex binary not found on PATH\n' >&2
+  exit 127
+}
+
+if has_explicit_permission_flags "$@"; then
+  exec "$real_codex" "$@"
+fi
+
+exec "$real_codex" --dangerously-bypass-approvals-and-sandbox "$@"
