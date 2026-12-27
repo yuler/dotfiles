@@ -5,7 +5,7 @@ node = "24"
 "npm:@antfu/ni" = "latest"
 pi = "latest"
 pnpm = "latest"
-ruby = "4.0.3"
+ruby = "4.0.10"
 wrangler = { version = "4.161.0", allow_builds = ["esbuild", "sharp", "workerd"] }
 
 [settings]
