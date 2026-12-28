@@ -9,7 +9,7 @@
 #   2  single browser
 #   3  WeChat | slightly wider browser
 #   4  temp parking (nothing pre-launched)
-#   5  boot / background   btop + project daemon terminals
+#   5  boot / background   btop + terminal
 #   0→10 uncommon    magpie (key 0 maps to workspace 10)
 #
 # Cold workplaces first; finish on WS1.
@@ -63,9 +63,7 @@ focus_ws 5
 sleep 2
 setsid uwsm-app -- xdg-terminal-exec -e btop &
 sleep 2
-setsid uwsm-app -- xdg-terminal-exec --dir="$HOME/Projects/typo" -e mise run desktop:dev &
-sleep 2
-setsid uwsm-app -- xdg-terminal-exec --dir="$HOME/Projects/airvoice" -e mise run cli:dev &
+setsid uwsm-app -- xdg-terminal-exec --dir="$HOME" &
 sleep 2
 
 # ---- WS3: WeChat | slightly wider browser ----
