@@ -24,6 +24,7 @@ quotepath = false
 
 [credential "https://github.com"]
 usehttppath = true
+helper =
 helper = !gh auth git-credential
 
 [credential "https://gist.github.com"]
