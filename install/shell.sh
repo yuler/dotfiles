@@ -9,6 +9,7 @@ log_section "Shell Configuration"
 
 shell_files=(
   .exports
+  .exports.mirrors
   .exports.local
   .aliases
   .functions

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+
+# Mirror endpoints for faster package/module downloads.
+# Override or unset any entry in ~/.exports.local when needed.
+
+# Go module proxy
+export GOPROXY="https://goproxy.cn,direct"
