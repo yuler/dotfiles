@@ -5,6 +5,3 @@ export EDITOR='nvim'
 export VISUAL='nvim'
 # export n='pnpm'
 export DOCKER_HOST=unix:///var/run/docker.sock
-
-# Load mirror exports if present (override in ~/.exports.local when needed).
-[ -r "$HOME/.exports.mirrors" ] && source "$HOME/.exports.mirrors"
